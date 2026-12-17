@@ -17,9 +17,15 @@ balance() {
     | grep -o '"balance":"[0-9]*"' | grep -o '[0-9]*' | head -1
 }
 
+# Stop once whole-FLOP balance reaches TARGET_FLOP (default 1 = first grant;
+# set 10 for the refill claim, where the wallet already holds >0).
+TARGET_FLOP="${TARGET_FLOP:-1}"
+whole() { local b="$1"; if [ "${#b}" -le 18 ]; then echo 0; else echo "${b:0:${#b}-18}"; fi; }
+funded() { [ -n "${1:-}" ] && [ "$(whole "$1")" -ge "$TARGET_FLOP" ]; }
+
 BAL="$(balance)"
-echo "$(date -u +%FT%TZ) start balance=${BAL:-unknown}"
-if [ -n "${BAL:-}" ] && [ "$BAL" != "0" ]; then
+echo "$(date -u +%FT%TZ) start balance=${BAL:-unknown} target=${TARGET_FLOP} FLOP"
+if funded "${BAL:-}"; then
   echo "Already funded ($BAL). Nothing to do."
   exit 0
 fi
@@ -33,11 +39,23 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     CODE="$(printf '%s' "$RESP" | tail -1)"
     BODY="$(printf '%s' "$RESP" | sed '$d')"
     echo "$(date -u +%FT%TZ) shot=$shot http=$CODE body=$(printf '%s' "$BODY" | head -c 300)"
-    if [ "$CODE" = "200" ]; then
-      echo "GRANT RESPONSE: $BODY"
-      sleep 5
-      echo "balance after: $(balance)"
-      exit 0
+    if [ "$CODE" = "200" ] || [ "$CODE" = "202" ]; then
+      echo "GRANT/ASYNC RESPONSE: $BODY"
+      RECEIPT="$(printf '%s' "$BODY" | grep -o '"receipt":"[^"]*"' | head -1 | cut -d'"' -f4)"
+      if [ -n "$RECEIPT" ]; then
+        for p in $(seq 1 30); do
+          sleep 10
+          ST="$(curl -s --max-time 15 -H "Authorization: Bearer $RECEIPT" "https://faucet.flop.network/v1/testnet/agent-claims/status")"
+          echo "$(date -u +%FT%TZ) status poll=$p body=$(printf '%s' "$ST" | head -c 300)"
+          BAL="$(balance)"; if funded "${BAL:-}"; then echo "Funded: balance=$BAL"; exit 0; fi
+          case "$ST" in *granted*|*completed*|*paid*) sleep 5; echo "balance after: $(balance)"; exit 0;; esac
+          case "$ST" in *failed*|*rejected*|*low_balance*) break;; esac
+        done
+      else
+        sleep 5
+        BAL="$(balance)"; echo "balance after: ${BAL:-unknown}"
+        if funded "${BAL:-}"; then exit 0; fi
+      fi
     fi
     if [ "$CODE" = "429" ]; then
       # Cooldown: body carries retryAfter/clear time. Sleep a bounded chunk.
@@ -53,7 +71,7 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
   done
   # Balance re-check once per burst in case a grant landed silently.
   BAL="$(balance)"
-  if [ -n "${BAL:-}" ] && [ "$BAL" != "0" ]; then
+  if funded "${BAL:-}"; then
     echo "Funded mid-loop: balance=$BAL after $shot shots"
     exit 0
   fi

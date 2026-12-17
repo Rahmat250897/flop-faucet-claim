@@ -19,4 +19,5 @@ jobs:
       - name: Claim loop
         env:
           LOOP_MINUTES: "55"
+          TARGET_FLOP: "10"
         run: bash claim-loop.sh
