@@ -1,9 +1,5 @@
 name: flop-claim
 on:
-  schedule:
-    # Hourly revive: if a run dies or finishes its loop budget,
-    # the next hour starts a fresh one (fresh runner IP each time).
-    - cron: "7 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -13,11 +9,10 @@ concurrency:
 jobs:
   claim:
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Claim loop
         env:
-          LOOP_MINUTES: "55"
           TARGET_FLOP: "10"
         run: bash claim-loop.sh
